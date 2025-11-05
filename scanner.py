@@ -199,7 +199,7 @@ class HontoScanner:
         """Append text to the output file."""
         if text:
             with open(self.output_file, 'a', encoding='utf-8') as f:
-                f.write(text + '\n')
+                f.write(text)
 
     async def navigate_left(self):
         """Press left arrow key to go to next page."""
