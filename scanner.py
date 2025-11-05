@@ -9,13 +9,14 @@ import time
 import random
 import re
 import os
+import base64
+import requests
 from pathlib import Path
 from io import BytesIO
 
 from playwright.async_api import async_playwright
 from PIL import Image
 import imagehash
-from google.cloud import vision
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -88,19 +89,16 @@ class HontoScanner:
         print("\nNote: You can minimize this browser window - screenshots will still work!")
 
     def initialize_ocr(self):
-        """Initialize the Google Cloud Vision client."""
+        """Initialize the Google Cloud Vision API key."""
         print("Initializing Google Cloud Vision OCR...")
 
         # Get API key from environment
-        api_key = os.getenv('GOOGLE_VISION_API_KEY')
-        if not api_key:
+        self.api_key = os.getenv('GOOGLE_VISION_API_KEY')
+        if not self.api_key:
             raise Exception("GOOGLE_VISION_API_KEY not found in .env file")
 
-        # Set the API key as environment variable for the client
-        os.environ['GOOGLE_API_KEY'] = api_key
-
-        # Initialize the Vision API client
-        self.vision_client = vision.ImageAnnotatorClient()
+        # Set up the Vision API endpoint
+        self.vision_api_url = f"https://vision.googleapis.com/v1/images:annotate?key={self.api_key}"
         print("✓ Google Cloud Vision ready!")
 
     async def take_screenshot(self):
@@ -138,34 +136,60 @@ class HontoScanner:
 
     def ocr_image(self, image):
         """Perform OCR on the image using Google Cloud Vision."""
-        if not hasattr(self, 'vision_client') or self.vision_client is None:
+        if not hasattr(self, 'api_key') or self.api_key is None:
             self.initialize_ocr()
 
-        # Convert PIL Image to bytes
+        # Convert PIL Image to base64
         img_byte_arr = BytesIO()
         image.save(img_byte_arr, format='PNG')
         img_byte_arr = img_byte_arr.getvalue()
+        image_base64 = base64.b64encode(img_byte_arr).decode('utf-8')
 
-        # Prepare the image for Vision API
-        vision_image = vision.Image(content=img_byte_arr)
+        # Prepare the request payload
+        request_payload = {
+            "requests": [
+                {
+                    "image": {
+                        "content": image_base64
+                    },
+                    "features": [
+                        {
+                            "type": "DOCUMENT_TEXT_DETECTION"
+                        }
+                    ],
+                    "imageContext": {
+                        "languageHints": ["ja"]
+                    }
+                }
+            ]
+        }
 
         # Perform OCR with document text detection (best for formatted text)
         print("  → Running Google Cloud Vision OCR...")
-        response = self.vision_client.document_text_detection(
-            image=vision_image,
-            image_context={'language_hints': ['ja']}
-        )
+        response = requests.post(self.vision_api_url, json=request_payload)
 
-        if response.error.message:
-            raise Exception(f"Vision API error: {response.error.message}")
+        if response.status_code != 200:
+            raise Exception(f"Vision API error: {response.status_code} - {response.text}")
+
+        result = response.json()
+
+        # Check for errors in the response
+        if 'responses' not in result or len(result['responses']) == 0:
+            print("  ⚠ No response from Vision API")
+            return ""
+
+        api_response = result['responses'][0]
+
+        if 'error' in api_response:
+            raise Exception(f"Vision API error: {api_response['error']}")
 
         # Get the full text annotation
-        if not response.full_text_annotation:
+        if 'fullTextAnnotation' not in api_response:
             print("  ⚠ No text detected")
             return ""
 
         # Extract text - Google Vision preserves reading order and layout
-        text = response.full_text_annotation.text
+        text = api_response['fullTextAnnotation']['text']
 
         print(f"  ✓ Extracted {len(text)} characters")
 
