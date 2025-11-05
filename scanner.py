@@ -134,8 +134,8 @@ class HontoScanner:
 
         return text
 
-    def ocr_image(self, image):
-        """Perform OCR on the image using Google Cloud Vision."""
+    def ocr_image(self, image, max_retries=5):
+        """Perform OCR on the image using Google Cloud Vision with retry logic."""
         if not hasattr(self, 'api_key') or self.api_key is None:
             self.initialize_ocr()
 
@@ -164,36 +164,81 @@ class HontoScanner:
             ]
         }
 
-        # Perform OCR with document text detection (best for formatted text)
-        print("  → Running Google Cloud Vision OCR...")
-        response = requests.post(self.vision_api_url, json=request_payload)
+        # Retry loop with exponential backoff
+        for attempt in range(max_retries):
+            try:
+                # Perform OCR with document text detection (best for formatted text)
+                if attempt == 0:
+                    print("  → Running Google Cloud Vision OCR...")
+                else:
+                    print(f"  → Retry {attempt}/{max_retries - 1}...")
 
-        if response.status_code != 200:
-            raise Exception(f"Vision API error: {response.status_code} - {response.text}")
+                response = requests.post(self.vision_api_url, json=request_payload, timeout=30)
 
-        result = response.json()
+                if response.status_code != 200:
+                    # Check if this is a retryable error
+                    retryable_codes = [403, 429, 500, 502, 503, 504]
+                    if response.status_code in retryable_codes and attempt < max_retries - 1:
+                        wait_time = 2 ** attempt  # Exponential backoff: 1, 2, 4, 8, 16 seconds
+                        print(f"  ⚠ API error {response.status_code}, retrying in {wait_time} seconds...")
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        # Non-retryable error or final attempt - raise exception
+                        raise Exception(f"Vision API error: {response.status_code} - {response.text}")
 
-        # Check for errors in the response
-        if 'responses' not in result or len(result['responses']) == 0:
-            print("  ⚠ No response from Vision API")
-            return ""
+                result = response.json()
 
-        api_response = result['responses'][0]
+                # Check for errors in the response
+                if 'responses' not in result or len(result['responses']) == 0:
+                    print("  ⚠ No response from Vision API")
+                    return ""
 
-        if 'error' in api_response:
-            raise Exception(f"Vision API error: {api_response['error']}")
+                api_response = result['responses'][0]
 
-        # Get the full text annotation
-        if 'fullTextAnnotation' not in api_response:
-            print("  ⚠ No text detected")
-            return ""
+                if 'error' in api_response:
+                    # Check if this is a retryable error
+                    error_code = api_response.get('error', {}).get('code', 0)
+                    retryable_codes = [403, 429, 500, 502, 503, 504]
+                    if error_code in retryable_codes and attempt < max_retries - 1:
+                        wait_time = 2 ** attempt
+                        print(f"  ⚠ API error {error_code}, retrying in {wait_time} seconds...")
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        raise Exception(f"Vision API error: {api_response['error']}")
 
-        # Extract text - Google Vision preserves reading order and layout
-        text = api_response['fullTextAnnotation']['text']
+                # Get the full text annotation
+                if 'fullTextAnnotation' not in api_response:
+                    print("  ⚠ No text detected")
+                    return ""
 
-        print(f"  ✓ Extracted {len(text)} characters")
+                # Extract text - Google Vision preserves reading order and layout
+                text = api_response['fullTextAnnotation']['text']
 
-        return self.clean_text(text)
+                print(f"  ✓ Extracted {len(text)} characters")
+
+                return self.clean_text(text)
+
+            except requests.exceptions.Timeout:
+                if attempt < max_retries - 1:
+                    wait_time = 2 ** attempt
+                    print(f"  ⚠ Request timeout, retrying in {wait_time} seconds...")
+                    time.sleep(wait_time)
+                    continue
+                else:
+                    raise Exception("Vision API request timed out after multiple retries")
+            except requests.exceptions.RequestException as e:
+                if attempt < max_retries - 1:
+                    wait_time = 2 ** attempt
+                    print(f"  ⚠ Network error, retrying in {wait_time} seconds...")
+                    time.sleep(wait_time)
+                    continue
+                else:
+                    raise Exception(f"Network error after multiple retries: {e}")
+
+        # Should never reach here, but just in case
+        raise Exception("OCR failed after all retries")
 
     async def save_text(self, text):
         """Append text to the output file."""
