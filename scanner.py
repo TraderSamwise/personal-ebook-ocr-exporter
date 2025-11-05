@@ -116,34 +116,40 @@ class HontoScanner:
         difference = hash1 - hash2
         return difference <= threshold
 
-    def _extract_text_with_paragraphs(self, api_response):
-        """
-        Extract text from Vision API response with paragraph formatting.
-        Split on single space characters to detect paragraph boundaries.
-        """
-        if 'fullTextAnnotation' not in api_response:
-            return ""
+    # def _extract_text_with_paragraphs(self, api_response):
+    #     """
+    #     Extract text from Vision API response with paragraph formatting.
+    #     Split on full-width Japanese space (　) to create paragraph breaks.
+    #     Returns tuple of (text, paragraph_count).
+    #     """
+    #     if 'fullTextAnnotation' not in api_response:
+    #         return "", 0
 
-        # Get the raw text exactly as Vision API returns it
-        raw_text = api_response['fullTextAnnotation'].get('text', '')
+    #     # Get the raw text exactly as Vision API returns it
+    #     raw_text = api_response['fullTextAnnotation'].get('text', '')
 
-        if not raw_text:
-            return ""
+    #     if not raw_text:
+    #         return "", 0
 
-        # Remove newlines first to get continuous text
-        raw_text = raw_text.replace('\n', '')
+    #     # Remove any newlines first to get continuous text
+    #     raw_text = raw_text.replace('\n', '')
 
-        # Split on single space - these mark paragraph boundaries
-        paragraphs = raw_text.split(' ')
+    #     # Split on full-width Japanese space (　) - these mark paragraph boundaries
+    #     # Replace multiple consecutive spaces with single one first
+    #     raw_text = re.sub('　+', '　', raw_text)
 
-        formatted_paragraphs = []
-        for para in paragraphs:
-            para = para.strip()
-            if para:
-                # Add Japanese indentation (full-width space) to start of each paragraph
-                formatted_paragraphs.append('　' + para)
+    #     # Split on the space
+    #     paragraphs = raw_text.split('　')
 
-        return '\n'.join(formatted_paragraphs)
+    #     formatted_paragraphs = []
+    #     for para in paragraphs:
+    #         para = para.strip()
+    #         if para:
+    #             # Add Japanese indentation (full-width space) to start of each paragraph
+    #             formatted_paragraphs.append('　' + para)
+
+    #     # Join paragraphs with double newlines for spacing
+    #     return '\n\n'.join(formatted_paragraphs), len(formatted_paragraphs)
 
     def _is_chapter_heading(self, text, api_response):
         """
@@ -205,9 +211,8 @@ class HontoScanner:
         if not text or not text.strip():
             return ""
 
-        # Remove excessive whitespace
-        text = re.sub(r'\s+', ' ', text)
-        text = text.strip()
+        # Don't remove whitespace - we've already formatted it in _extract_text_with_paragraphs
+        # The paragraph breaks (newlines) and Japanese indentation (　) are intentional
 
         # Remove common OCR artifacts (customize as needed)
         # Example: remove standalone numbers that might be page numbers
@@ -304,8 +309,8 @@ class HontoScanner:
                 raw_text = api_response['fullTextAnnotation']['text']
                 is_chapter_heading = self._is_chapter_heading(raw_text, api_response)
 
-                # Extract text with paragraph formatting
-                text = self._extract_text_with_paragraphs(api_response)
+                # Get raw text (paragraph formatting disabled)
+                text = api_response['fullTextAnnotation']['text']
 
                 print(f"  ✓ Extracted {len(text)} characters")
 
