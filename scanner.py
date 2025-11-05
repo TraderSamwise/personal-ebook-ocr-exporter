@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""
+Honto Scanner - Automated Japanese text scanner
+Connects to an existing browser session to scan pages of Japanese text.
+"""
+
+import asyncio
+import time
+import random
+import re
+import os
+from pathlib import Path
+from io import BytesIO
+
+from playwright.async_api import async_playwright
+from PIL import Image
+import imagehash
+from google.cloud import vision
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+
+class HontoScanner:
+    def __init__(self, output_file="scanned_text.txt", debug_screenshots=False):
+        self.output_file = output_file
+        self.debug_screenshots = debug_screenshots
+        self.debug_dir = Path("debug_screenshots")
+        self.page_count = 0
+        self.mocr = None
+
+        if self.debug_screenshots:
+            self.debug_dir.mkdir(exist_ok=True)
+
+    async def connect_to_browser(self, cdp_url="http://localhost:9222"):
+        """Connect to existing browser via Chrome DevTools Protocol."""
+        print(f"Connecting to browser at {cdp_url}...")
+        self.playwright = await async_playwright().start()
+        self.browser = await self.playwright.chromium.connect_over_cdp(cdp_url)
+
+        # Get the active context and page
+        contexts = self.browser.contexts
+        if not contexts:
+            raise Exception("No browser contexts found. Make sure you have a browser window open.")
+
+        self.context = contexts[0]
+        pages = self.context.pages
+        if not pages:
+            raise Exception("No pages found. Make sure you have a tab open.")
+
+        # Handle tab selection
+        if len(pages) == 1:
+            # Only one tab - auto-select it
+            self.page = pages[0]
+            selected_title = await self.page.title()
+            print(f"\n✓ Connected to: {selected_title}")
+            print(f"  URL: {self.page.url}")
+        else:
+            # Multiple tabs - show list and let user choose
+            print(f"\nFound {len(pages)} tabs open:")
+            for i, page in enumerate(pages):
+                title = await page.title()
+                url = page.url
+                print(f"  [{i+1}] {title[:50]}... - {url[:60]}...")
+
+            print("\nMultiple tabs detected.")
+            choice = input(f"Which tab to scan? [1-{len(pages)}] (default: 1): ").strip()
+
+            if choice:
+                try:
+                    tab_index = int(choice) - 1
+                    if 0 <= tab_index < len(pages):
+                        self.page = pages[tab_index]
+                    else:
+                        print(f"Invalid choice. Using tab 1.")
+                        self.page = pages[0]
+                except ValueError:
+                    print(f"Invalid input. Using tab 1.")
+                    self.page = pages[0]
+            else:
+                self.page = pages[0]
+
+            selected_title = await self.page.title()
+            print(f"\n✓ Connected to: {selected_title}")
+            print(f"  URL: {self.page.url}")
+
+        print("\nNote: You can minimize this browser window - screenshots will still work!")
+
+    def initialize_ocr(self):
+        """Initialize the Google Cloud Vision client."""
+        print("Initializing Google Cloud Vision OCR...")
+
+        # Get API key from environment
+        api_key = os.getenv('GOOGLE_VISION_API_KEY')
+        if not api_key:
+            raise Exception("GOOGLE_VISION_API_KEY not found in .env file")
+
+        # Set the API key as environment variable for the client
+        os.environ['GOOGLE_API_KEY'] = api_key
+
+        # Initialize the Vision API client
+        self.vision_client = vision.ImageAnnotatorClient()
+        print("✓ Google Cloud Vision ready!")
+
+    async def take_screenshot(self):
+        """Take a screenshot of the current page."""
+        screenshot_bytes = await self.page.screenshot(full_page=False, type='png')
+        return Image.open(BytesIO(screenshot_bytes))
+
+    def images_are_identical(self, img1, img2, threshold=5):
+        """
+        Compare two images using perceptual hashing.
+        Returns True if images are identical or very similar.
+        """
+        hash1 = imagehash.average_hash(img1)
+        hash2 = imagehash.average_hash(img2)
+        difference = hash1 - hash2
+        return difference <= threshold
+
+    def clean_text(self, text):
+        """
+        Clean OCR output by removing artifacts and page numbers.
+        Customize this based on what you see in the output.
+        """
+        if not text or not text.strip():
+            return ""
+
+        # Remove excessive whitespace
+        text = re.sub(r'\s+', ' ', text)
+        text = text.strip()
+
+        # Remove common OCR artifacts (customize as needed)
+        # Example: remove standalone numbers that might be page numbers
+        # text = re.sub(r'^\d+$', '', text, flags=re.MULTILINE)
+
+        return text
+
+    def ocr_image(self, image):
+        """Perform OCR on the image using Google Cloud Vision."""
+        if not hasattr(self, 'vision_client') or self.vision_client is None:
+            self.initialize_ocr()
+
+        # Convert PIL Image to bytes
+        img_byte_arr = BytesIO()
+        image.save(img_byte_arr, format='PNG')
+        img_byte_arr = img_byte_arr.getvalue()
+
+        # Prepare the image for Vision API
+        vision_image = vision.Image(content=img_byte_arr)
+
+        # Perform OCR with document text detection (best for formatted text)
+        print("  → Running Google Cloud Vision OCR...")
+        response = self.vision_client.document_text_detection(
+            image=vision_image,
+            image_context={'language_hints': ['ja']}
+        )
+
+        if response.error.message:
+            raise Exception(f"Vision API error: {response.error.message}")
+
+        # Get the full text annotation
+        if not response.full_text_annotation:
+            print("  ⚠ No text detected")
+            return ""
+
+        # Extract text - Google Vision preserves reading order and layout
+        text = response.full_text_annotation.text
+
+        print(f"  ✓ Extracted {len(text)} characters")
+
+        return self.clean_text(text)
+
+    async def save_text(self, text):
+        """Append text to the output file."""
+        if text:
+            with open(self.output_file, 'a', encoding='utf-8') as f:
+                f.write(text + '\n')
+
+    async def navigate_left(self):
+        """Press left arrow key to go to next page."""
+        await self.page.keyboard.press('ArrowLeft')
+
+    async def scan_pages(self, start_delay=2):
+        """Main scanning loop."""
+        print("\n" + "="*60)
+        print("Starting scan... Press Ctrl+C to stop early.")
+        print("="*60 + "\n")
+
+        # Initialize OCR model
+        self.initialize_ocr()
+
+        # Wait a moment for page to be ready
+        await asyncio.sleep(start_delay)
+
+        previous_image = None
+        consecutive_identical = 0
+        unique_pages_scanned = 0
+
+        while True:
+            self.page_count += 1
+            print(f"\n--- Page {self.page_count} ---")
+
+            # Take screenshot
+            print("Capturing screenshot...")
+            current_image = await self.take_screenshot()
+
+            # Save debug screenshot if enabled
+            if self.debug_screenshots:
+                debug_path = self.debug_dir / f"page_{self.page_count:04d}.png"
+                current_image.save(debug_path)
+                print(f"Debug screenshot saved: {debug_path}")
+
+            # Check if this page is identical to the previous one
+            is_duplicate = False
+            if previous_image is not None and self.images_are_identical(previous_image, current_image):
+                consecutive_identical += 1
+                is_duplicate = True
+                print(f"⚠️  Duplicate page detected ({consecutive_identical}/3)")
+
+                # If we've seen 3 identical pages in a row, we're at the end
+                if consecutive_identical >= 3:
+                    print("\n" + "="*60)
+                    print("Reached the end! 3 identical pages in a row.")
+                    print(f"Total unique pages scanned: {unique_pages_scanned}")
+                    print("="*60)
+                    break
+            else:
+                # Reset counter if pages are different
+                consecutive_identical = 0
+
+            # Perform OCR only if not a duplicate
+            if not is_duplicate:
+                print("Running OCR (this may take a few seconds)...")
+                text = self.ocr_image(current_image)
+
+                if text:
+                    text_preview = text.replace('\n', ' ')[:80]
+                    print(f"  ✓ Extracted: {text_preview}..." if len(text) > 80 else f"  ✓ Extracted: {text_preview}")
+                    await self.save_text(text)
+                    unique_pages_scanned += 1
+                    print(f"  → Saved to {self.output_file}")
+                else:
+                    print("  ⚠ No text extracted from this page.")
+            else:
+                print("  ⊘ Skipping OCR for duplicate page.")
+
+            # Store current image for next comparison
+            previous_image = current_image
+
+            # Navigate to next page
+            print("Navigating to next page...")
+            await self.navigate_left()
+
+            # Random delay to avoid rate limits
+            delay = random.uniform(10, 15)
+            print(f"Waiting {delay:.1f} seconds...")
+            await asyncio.sleep(delay)
+
+    async def cleanup(self):
+        """Clean up resources."""
+        if hasattr(self, 'browser'):
+            await self.browser.close()
+        if hasattr(self, 'playwright'):
+            await self.playwright.stop()
+
+
+async def main():
+    print("""
+╔══════════════════════════════════════════════════════════╗
+║              Honto Scanner - Japanese OCR                ║
+╚══════════════════════════════════════════════════════════╝
+
+Instructions:
+1. Make sure Chrome/Edge is running with remote debugging:
+   Chrome/Edge --remote-debugging-port=9222
+
+2. Navigate to the first page you want to scan in that browser
+
+3. Press Enter to start - you'll be able to select which tab to scan
+
+Note: Once connected, you can minimize the browser window!
+      Screenshots work even when the window is hidden.
+""")
+
+    input("Press Enter to start...")
+
+    scanner = HontoScanner(
+        output_file="scanned_text.txt",
+        debug_screenshots=True  # Set to False to disable debug screenshots
+    )
+
+    try:
+        await scanner.connect_to_browser()
+        await scanner.scan_pages()
+    except KeyboardInterrupt:
+        print("\n\nScan interrupted by user.")
+        print(f"Pages scanned so far: {scanner.page_count}")
+    except Exception as e:
+        print(f"\nError: {e}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        await scanner.cleanup()
+        print(f"\nOutput saved to: {scanner.output_file}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
