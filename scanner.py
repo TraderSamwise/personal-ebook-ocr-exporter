@@ -116,7 +116,59 @@ class HontoScanner:
         difference = hash1 - hash2
         return difference <= threshold
 
-    def clean_text(self, text):
+    def _is_chapter_heading(self, text, api_response):
+        """
+        Detect if text is a chapter heading by checking:
+        1. Text is short (≤15 characters after stripping whitespace)
+        2. Text is centered on the page (using bounding box positions)
+        """
+        # Check if text is short enough to be a heading
+        clean = text.strip().replace(' ', '')
+        if len(clean) > 15:
+            return False
+
+        # Get the page dimensions and text block positions
+        if 'fullTextAnnotation' not in api_response:
+            return False
+
+        pages = api_response['fullTextAnnotation'].get('pages', [])
+        if not pages:
+            return False
+
+        page = pages[0]
+        page_width = page.get('width', 1)
+
+        # Get the bounding box of the text
+        blocks = page.get('blocks', [])
+        if not blocks:
+            return False
+
+        # For a chapter heading, we expect:
+        # - Only one text block (or very few)
+        # - Text block is roughly centered horizontally
+        if len(blocks) > 3:
+            # Too many blocks - probably normal text
+            return False
+
+        # Check if the main text block is centered
+        for block in blocks:
+            vertices = block.get('boundingBox', {}).get('vertices', [])
+            if not vertices or len(vertices) < 2:
+                continue
+
+            # Calculate horizontal center of the text block
+            x_coords = [v.get('x', 0) for v in vertices]
+            text_center = (min(x_coords) + max(x_coords)) / 2
+            page_center = page_width / 2
+
+            # Check if text is roughly centered (within 30% of page center)
+            center_threshold = page_width * 0.3
+            if abs(text_center - page_center) < center_threshold:
+                return True
+
+        return False
+
+    def clean_text(self, text, is_chapter_heading=False):
         """
         Clean OCR output by removing artifacts and page numbers.
         Customize this based on what you see in the output.
@@ -131,6 +183,11 @@ class HontoScanner:
         # Remove common OCR artifacts (customize as needed)
         # Example: remove standalone numbers that might be page numbers
         # text = re.sub(r'^\d+$', '', text, flags=re.MULTILINE)
+
+        # Format chapter headings with extra spacing
+        if is_chapter_heading:
+            # Add blank lines before and after chapter headings
+            text = "\n\n\n" + text + "\n\n"
 
         return text
 
@@ -218,7 +275,10 @@ class HontoScanner:
 
                 print(f"  ✓ Extracted {len(text)} characters")
 
-                return self.clean_text(text)
+                # Detect if this is a chapter heading (short + centered text)
+                is_chapter_heading = self._is_chapter_heading(text, api_response)
+
+                return self.clean_text(text, is_chapter_heading=is_chapter_heading)
 
             except requests.exceptions.Timeout:
                 if attempt < max_retries - 1:
