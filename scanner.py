@@ -309,8 +309,30 @@ Note: Once connected, you can minimize the browser window!
 
     input("Press Enter to start...")
 
+    output_file = "scanned_text.txt"
+
+    # Check if output file exists and ask user what to do
+    if os.path.exists(output_file):
+        print(f"\n⚠️  Found existing output file: {output_file}")
+        choice = input("Continue appending to existing file or start fresh? [c/f] (default: fresh): ").strip().lower()
+
+        if choice == 'c':
+            print(f"✓ Will continue appending to {output_file}")
+        else:
+            # Delete existing file to start fresh
+            os.remove(output_file)
+            print(f"✓ Deleted {output_file} - starting fresh")
+
+            # Also ask about debug screenshots
+            if os.path.exists("debug_screenshots"):
+                clean_debug = input("Delete old debug screenshots too? [y/n] (default: yes): ").strip().lower()
+                if clean_debug != 'n':
+                    import shutil
+                    shutil.rmtree("debug_screenshots")
+                    print("✓ Deleted old debug screenshots")
+
     scanner = HontoScanner(
-        output_file="scanned_text.txt",
+        output_file=output_file,
         debug_screenshots=True  # Set to False to disable debug screenshots
     )
 
