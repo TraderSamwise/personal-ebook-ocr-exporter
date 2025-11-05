@@ -116,6 +116,55 @@ class HontoScanner:
         difference = hash1 - hash2
         return difference <= threshold
 
+    def _extract_text_with_paragraphs(self, api_response):
+        """
+        Extract text from Vision API response with paragraph formatting.
+        Each paragraph gets its own line with proper indentation for Japanese text.
+        """
+        if 'fullTextAnnotation' not in api_response:
+            return ""
+
+        pages = api_response['fullTextAnnotation'].get('pages', [])
+        if not pages:
+            # Fallback to simple text extraction
+            return api_response['fullTextAnnotation'].get('text', '')
+
+        all_paragraphs = []
+
+        for page in pages:
+            blocks = page.get('blocks', [])
+            for block in blocks:
+                paragraphs = block.get('paragraphs', [])
+                for paragraph in paragraphs:
+                    # Extract words from this paragraph
+                    paragraph_text = self._extract_paragraph_text(paragraph)
+                    if paragraph_text:
+                        all_paragraphs.append(paragraph_text)
+
+        if not all_paragraphs:
+            # Fallback to simple text extraction
+            return api_response['fullTextAnnotation'].get('text', '')
+
+        # Join paragraphs with newline + indentation for Japanese formatting
+        # Use full-width space (　) for Japanese text indentation
+        formatted_text = '\n　'.join(all_paragraphs)
+
+        return formatted_text
+
+    def _extract_paragraph_text(self, paragraph):
+        """Extract text from a single paragraph structure."""
+        words = paragraph.get('words', [])
+        if not words:
+            return ""
+
+        paragraph_words = []
+        for word in words:
+            symbols = word.get('symbols', [])
+            word_text = ''.join(symbol.get('text', '') for symbol in symbols)
+            paragraph_words.append(word_text)
+
+        return ''.join(paragraph_words)
+
     def _is_chapter_heading(self, text, api_response):
         """
         Detect if text is a chapter heading by checking:
@@ -270,13 +319,15 @@ class HontoScanner:
                     print("  ⚠ No text detected")
                     return ""
 
-                # Extract text - Google Vision preserves reading order and layout
-                text = api_response['fullTextAnnotation']['text']
+                # Detect if this is a chapter heading (short + centered text)
+                # Use raw text for heading detection
+                raw_text = api_response['fullTextAnnotation']['text']
+                is_chapter_heading = self._is_chapter_heading(raw_text, api_response)
+
+                # Extract text with paragraph formatting
+                text = self._extract_text_with_paragraphs(api_response)
 
                 print(f"  ✓ Extracted {len(text)} characters")
-
-                # Detect if this is a chapter heading (short + centered text)
-                is_chapter_heading = self._is_chapter_heading(text, api_response)
 
                 return self.clean_text(text, is_chapter_heading=is_chapter_heading)
 
