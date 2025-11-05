@@ -119,33 +119,29 @@ class HontoScanner:
     def _extract_text_with_paragraphs(self, api_response):
         """
         Extract text from Vision API response with paragraph formatting.
-        Vision API adds double spaces where paragraphs break - use those as paragraph markers.
+        Use Vision API's natural line breaks which indicate paragraph boundaries.
         """
         if 'fullTextAnnotation' not in api_response:
             return ""
 
-        # Get the raw text
+        # Get the raw text exactly as Vision API returns it
         raw_text = api_response['fullTextAnnotation'].get('text', '')
 
         if not raw_text:
             return ""
 
-        # Remove newlines (Vision API adds these but we want continuous text)
-        raw_text = raw_text.replace('\n', ' ')
+        # Vision API adds newlines at natural break points
+        # Split on newlines and add Japanese indentation to each paragraph
+        lines = raw_text.split('\n')
 
-        # Split on double (or more) spaces - these indicate paragraph breaks
-        # Use regex to split on 2+ spaces
-        paragraphs = re.split(r'  +', raw_text)
+        formatted_lines = []
+        for line in lines:
+            line = line.strip()
+            if line:
+                # Add Japanese indentation (full-width space) to start of each line
+                formatted_lines.append('　' + line)
 
-        formatted_paragraphs = []
-        for para in paragraphs:
-            para = para.strip()
-            if para:  # Skip empty paragraphs
-                # Add full-width space indentation at start of each paragraph
-                formatted_paragraphs.append('　' + para)
-
-        # Join paragraphs with newlines
-        return '\n'.join(formatted_paragraphs)
+        return '\n'.join(formatted_lines)
 
     def _is_chapter_heading(self, text, api_response):
         """
