@@ -317,7 +317,9 @@ class HontoScanner:
             # Store current image for next comparison
             previous_image = current_image
 
-            # Navigate to next page
+            # IMPORTANT: Only navigate after OCR/save completes successfully
+            # If OCR fails above, exception is raised and we stay on current page
+            # This allows resuming from the same page after restart
             print("Navigating to next page...")
             await self.navigate_left()
 
