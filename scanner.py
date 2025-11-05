@@ -119,51 +119,30 @@ class HontoScanner:
     def _extract_text_with_paragraphs(self, api_response):
         """
         Extract text from Vision API response with paragraph formatting.
-        Each paragraph gets its own line with proper indentation for Japanese text.
+        Use the line breaks that Vision API detects and add Japanese indentation.
         """
         if 'fullTextAnnotation' not in api_response:
             return ""
 
-        pages = api_response['fullTextAnnotation'].get('pages', [])
-        if not pages:
-            # Fallback to simple text extraction
-            return api_response['fullTextAnnotation'].get('text', '')
+        # Get the raw text which includes Vision API's detected line breaks
+        raw_text = api_response['fullTextAnnotation'].get('text', '')
 
-        all_paragraphs = []
-
-        for page in pages:
-            blocks = page.get('blocks', [])
-            for block in blocks:
-                paragraphs = block.get('paragraphs', [])
-                for paragraph in paragraphs:
-                    # Extract words from this paragraph
-                    paragraph_text = self._extract_paragraph_text(paragraph)
-                    if paragraph_text:
-                        all_paragraphs.append(paragraph_text)
-
-        if not all_paragraphs:
-            # Fallback to simple text extraction
-            return api_response['fullTextAnnotation'].get('text', '')
-
-        # Join paragraphs with newline + indentation for Japanese formatting
-        # Use full-width space (　) for Japanese text indentation
-        formatted_text = '\n　'.join(all_paragraphs)
-
-        return formatted_text
-
-    def _extract_paragraph_text(self, paragraph):
-        """Extract text from a single paragraph structure."""
-        words = paragraph.get('words', [])
-        if not words:
+        if not raw_text:
             return ""
 
-        paragraph_words = []
-        for word in words:
-            symbols = word.get('symbols', [])
-            word_text = ''.join(symbol.get('text', '') for symbol in symbols)
-            paragraph_words.append(word_text)
+        # Split by line breaks and format with Japanese indentation
+        # Vision API preserves natural paragraph breaks in Japanese text
+        lines = raw_text.split('\n')
 
-        return ''.join(paragraph_words)
+        formatted_lines = []
+        for line in lines:
+            line = line.strip()
+            if line:  # Skip empty lines
+                # Add full-width space indentation at start of each paragraph
+                formatted_lines.append('　' + line)
+
+        # Join with newlines
+        return '\n'.join(formatted_lines)
 
     def _is_chapter_heading(self, text, api_response):
         """
