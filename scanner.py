@@ -399,6 +399,14 @@ class HontoScanner:
                 print("Running OCR (this may take a few seconds)...")
                 text = self.ocr_image(current_image)
 
+                # Check for end-of-book message (check multiple strings to avoid false positives)
+                if text and "閲覧終了" in text and ("ビューアを終了" in text or "先頭へ戻る" in text):
+                    print("\n" + "="*60)
+                    print("📚 Detected end-of-book message (閲覧終了)")
+                    print(f"Total unique pages scanned: {unique_pages_scanned}")
+                    print("="*60)
+                    break
+
                 if text:
                     text_preview = text.replace('\n', ' ')[:80]
                     print(f"  ✓ Extracted: {text_preview}..." if len(text) > 80 else f"  ✓ Extracted: {text_preview}")
