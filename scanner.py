@@ -151,6 +151,95 @@ class HontoScanner:
     #     # Join paragraphs with double newlines for spacing
     #     return '\n\n'.join(formatted_paragraphs), len(formatted_paragraphs)
 
+    def _extract_text_vertical_order(self, api_response):
+        """
+        Extract text from Vision API response in correct vertical Japanese reading order.
+        Sorts blocks by x-coordinate (right to left) for proper column ordering.
+        Returns the concatenated text.
+        """
+        if 'fullTextAnnotation' not in api_response:
+            return ""
+
+        pages = api_response['fullTextAnnotation'].get('pages', [])
+        if not pages:
+            return api_response['fullTextAnnotation'].get('text', '')
+
+        page = pages[0]
+        blocks = page.get('blocks', [])
+        if not blocks:
+            return api_response['fullTextAnnotation'].get('text', '')
+
+        # Extract text and position for each block
+        block_data = []
+        for block in blocks:
+            # Get bounding box
+            vertices = block.get('boundingBox', {}).get('vertices', [])
+            if not vertices:
+                continue
+
+            x_coords = [v.get('x', 0) for v in vertices]
+            y_coords = [v.get('y', 0) for v in vertices]
+            x_center = sum(x_coords) / len(x_coords)
+            y_min = min(y_coords)
+
+            # Extract text from block
+            block_text = ""
+            for paragraph in block.get('paragraphs', []):
+                for word in paragraph.get('words', []):
+                    for symbol in word.get('symbols', []):
+                        block_text += symbol.get('text', '')
+
+            if block_text.strip():
+                block_data.append({
+                    'text': block_text,
+                    'x_center': x_center,
+                    'y_min': y_min
+                })
+
+        if not block_data:
+            return api_response['fullTextAnnotation'].get('text', '')
+
+        # Sort blocks for vertical Japanese text:
+        # Primary: x descending (right to left - columns)
+        # Secondary: y ascending (top to bottom - within column)
+        # Use a column threshold to group blocks in the same vertical column
+        column_threshold = 50  # pixels - blocks within this x-range are same column
+
+        # Sort by x descending first
+        block_data.sort(key=lambda b: -b['x_center'])
+
+        # Group into columns and sort within columns by y
+        # Compare to column anchor (first block) to prevent drift
+        columns = []
+        current_column = []
+        column_anchor_x = None
+
+        for block in block_data:
+            if column_anchor_x is None or abs(block['x_center'] - column_anchor_x) <= column_threshold:
+                current_column.append(block)
+                if column_anchor_x is None:
+                    column_anchor_x = block['x_center']
+            else:
+                if current_column:
+                    # Sort current column by y (top to bottom)
+                    current_column.sort(key=lambda b: b['y_min'])
+                    columns.append(current_column)
+                current_column = [block]
+                column_anchor_x = block['x_center']
+
+        # Don't forget the last column
+        if current_column:
+            current_column.sort(key=lambda b: b['y_min'])
+            columns.append(current_column)
+
+        # Concatenate all text in order
+        result_parts = []
+        for column in columns:
+            for block in column:
+                result_parts.append(block['text'])
+
+        return '\n'.join(result_parts)
+
     def _is_chapter_heading(self, text, api_response):
         """
         Detect if text is a chapter heading by checking:
@@ -309,8 +398,8 @@ class HontoScanner:
                 raw_text = api_response['fullTextAnnotation']['text']
                 is_chapter_heading = self._is_chapter_heading(raw_text, api_response)
 
-                # Get raw text (paragraph formatting disabled)
-                text = api_response['fullTextAnnotation']['text']
+                # Extract text with proper vertical Japanese reading order
+                text = self._extract_text_vertical_order(api_response)
 
                 print(f"  ✓ Extracted {len(text)} characters")
 
