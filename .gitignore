@@ -28,9 +28,12 @@ wheels/
 .env.*.local
 
 # Output files
-scanned_text.txt
-scanned_text_old.txt
+output/
+books/
+scanned_text*.txt
 debug_screenshots/
+page_*_vision_response.json
+*_vision_response.json
 
 # IDE
 .vscode/

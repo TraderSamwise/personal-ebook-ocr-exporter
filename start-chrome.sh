@@ -4,7 +4,7 @@
 
 echo "Starting Chrome with remote debugging on port 9222..."
 echo ""
-echo "⚠️  Note: This will open a new Chrome instance."
+echo "⚠️  Note: This will open a new Chrome instance with a separate profile."
 echo "    You may need to log in to your accounts again."
 echo ""
 
@@ -18,4 +18,5 @@ if [ ! -d "/Applications/Google Chrome.app" ]; then
 fi
 
 # Start Chrome with remote debugging
-/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222
+# Uses separate user-data-dir to avoid conflicts with existing Chrome sessions
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.chrome-debug-profile"

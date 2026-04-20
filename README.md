@@ -1,222 +1,147 @@
-# Honto Scanner - Japanese Text OCR Automation
+# Personal Ebook OCR Exporter
 
-Automated scanner for Japanese text in web applications. Connects to your existing browser session, captures screenshots, performs OCR, and saves the text to a file.
+A local OCR helper for extracting text from ebooks that you are authorized to access in a browser. It connects to an existing Chrome or Edge session, captures visible pages, runs OCR, and writes the recognized text to a local file.
+
+This project does not include books, screenshots, OCR output, credentials, cookies, or DRM-circumvention tools.
+
+## Responsible Use
+
+Use this tool only with content you are authorized to access and only in ways permitted by applicable law and platform terms.
+
+- Do not use it to redistribute copyrighted works.
+- Do not use it to bypass authentication, access controls, DRM, or paywalls.
+- Do not publish scanned text, screenshots, credentials, cookies, or browser profiles.
+- You are responsible for copyright, platform terms, and local-law compliance.
+
+This project is not affiliated with Honto, Google, Chrome, Microsoft Edge, or any ebook retailer.
+
+## Honto Workflow
+
+If you have lawfully purchased access to an ebook on Honto, you can open the Honto web reader in Chrome and use this tool to OCR visible pages into a local text file for personal reading workflows.
+
+The tool does not decrypt Honto files, remove DRM, or bypass Honto authentication. It only automates screenshots and OCR for pages visible in your own browser session.
 
 ## Features
 
-- 🔌 Connects to existing browser session (Chrome/Edge)
-- 📸 Automated screenshot capture
-- 🈯 Japanese OCR using manga-ocr
-- 🤖 Automated page navigation with arrow keys
-- ⏱️ Random delays (10-15 seconds) to respect rate limits
-- 🎯 Automatic end-of-pages detection (3 identical pages = end)
-- 🚫 Skips duplicate pages automatically
-- 💾 Saves all text to a single output file
-- 🐛 Optional debug screenshots
+- Connects to an existing Chrome or Edge session through Chrome DevTools Protocol.
+- Captures page screenshots locally.
+- Runs Japanese OCR through Google Cloud Vision.
+- Preserves vertical Japanese reading order by sorting OCR blocks right-to-left.
+- Saves recognized text to `output/scanned_text.txt`.
+- Uses randomized delays between page turns.
+- Detects duplicate pages to stop at the end of a book.
+- Can optionally save debug screenshots under `output/debug_screenshots/`.
 
 ## Prerequisites
 
-- Python 3.8 or higher
-- Chrome or Edge browser
-- macOS (uses terminal-notifier for notifications)
+- Python 3.8 or newer.
+- Chrome or Edge.
+- Google Cloud Vision API key.
+- macOS for the bundled helper scripts. The Python scanner itself is not macOS-specific.
 
 ## Setup
 
-### 1. Create Virtual Environment
-
 ```bash
-cd honto-scanner
 python3 -m venv venv
 source venv/bin/activate
-```
-
-### 2. Install Dependencies
-
-```bash
 pip install -r requirements.txt
 playwright install chromium
+cp .env.example .env
 ```
 
-Note: The first run will download the manga-ocr model (~400MB), which may take a few minutes.
-
-## Usage
-
-### Step 1: Start Chrome with Remote Debugging
-
-Open a terminal and run:
+Edit `.env` and set:
 
 ```bash
-# For Chrome
-/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222
-
-# For Edge
-/Applications/Microsoft\ Edge.app/Contents/MacOS/Microsoft\ Edge --remote-debugging-port=9222
+GOOGLE_VISION_API_KEY=your_api_key_here
 ```
 
-**Important:** This will open a new browser instance. You may need to log in to your accounts again.
+## Start A Browser Session
 
-### Step 2: Navigate to Content
-
-1. In the browser window that opened, log in to your web app
-2. Navigate to the **first page** of the content you want to scan
-3. Make sure the page is fully loaded and ready
-
-### Step 3: Run the Scanner
-
-In a separate terminal (with virtual environment activated):
+Use the helper script:
 
 ```bash
-cd honto-scanner
+./start-chrome.sh
+```
+
+Or start Chrome manually:
+
+```bash
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+  --remote-debugging-port=9222 \
+  --user-data-dir="$HOME/.chrome-debug-profile"
+```
+
+This starts a separate browser profile. Log in normally and navigate to the first page you want to scan.
+
+## Run
+
+```bash
 source venv/bin/activate
 python scanner.py
 ```
 
-When you run the scanner:
-1. It will show all open tabs and their URLs
-2. If multiple tabs are open, you can choose which one to scan
-3. Press Enter to confirm and start scanning
+The scanner will:
 
-The scanner will then:
-- Connect to your selected browser tab
-- Take a screenshot
-- Perform OCR on the Japanese text
-- Save the text to `scanned_text.txt` (skips duplicates)
-- Press the left arrow key to navigate to the next page
-- Wait 10-15 seconds (randomized)
-- Repeat until 3 identical pages are detected in a row (end reached)
-
-**Important:** Screenshots work via Chrome DevTools Protocol, which means:
-- ✅ You can minimize the browser window
-- ✅ The tab can be in the background
-- ✅ You can use your computer normally while it runs
-- ✅ Screenshots capture the full page even when not visible
-
-### Step 4: Monitor Progress
-
-The scanner will show:
-- Current page number
-- Duplicate detection warnings
-- Extracted text preview
-- Navigation status
-- Countdown between pages
-
-### Step 5: Stop the Scanner
-
-- **Automatic:** The scanner stops when it detects the last page (no change after pressing arrow key)
-- **Manual:** Press `Ctrl+C` to stop early
+- list open tabs
+- ask which tab to scan
+- ask for an explicit responsible-use confirmation
+- capture the current page
+- run OCR
+- save recognized text
+- press the left arrow key to turn the page
+- wait 10-15 seconds
+- repeat until duplicate-page detection indicates the end
 
 ## Output
 
-- **scanned_text.txt** - Contains all extracted text
-- **debug_screenshots/** - PNG files of each page (optional, enabled by default)
+Generated files are ignored by git:
+
+- `output/scanned_text.txt`
+- `output/debug_screenshots/`
+
+Do not commit generated OCR text or screenshots.
 
 ## Configuration
 
-Edit `scanner.py` to customize:
+The default scanner instance is created at the bottom of `scanner.py`:
 
 ```python
-scanner = HontoScanner(
-    output_file="scanned_text.txt",  # Output file name
-    debug_screenshots=True            # Save screenshots for debugging
+scanner = EbookOcrScanner(
+    output_file="output/scanned_text.txt",
+    debug_screenshots=False,
 )
 ```
 
-### Adjust Delay Range
-
-In `scanner.py`, find this line in the `scan_pages()` method:
+You can also adjust the page-turn delay inside `scan_pages()`:
 
 ```python
-delay = random.uniform(10, 15)  # Change these values
-```
-
-### Custom Text Cleaning
-
-Edit the `clean_text()` method to remove specific patterns:
-
-```python
-def clean_text(self, text):
-    # Add your custom cleaning logic here
-    text = re.sub(r'pattern_to_remove', '', text)
-    return text
+delay = random.uniform(10, 15)
 ```
 
 ## Troubleshooting
 
-### "No browser contexts found"
+### No browser contexts found
 
-Make sure Chrome/Edge is running with `--remote-debugging-port=9222` before running the scanner.
+Start Chrome or Edge with `--remote-debugging-port=9222` before running the scanner.
 
-### "Connection refused"
+### OCR accuracy is poor
 
-The browser must be started with the remote debugging flag. Regular browser instances won't work.
-
-### OCR Not Accurate
-
-- manga-ocr is optimized for Japanese manga/printed text
-- If accuracy is poor, you might need to adjust image preprocessing or try a different OCR engine
-- Consider cropping the screenshot to just the text area if there's a lot of UI elements
-
-### Script Doesn't Stop at End
-
-The script stops after seeing 3 identical pages in a row. If it's not stopping:
-- Check debug_screenshots/ to see if pages are actually identical
-- Adjust the similarity threshold in `images_are_identical()`:
+Enable debug screenshots temporarily and inspect the captures:
 
 ```python
-def images_are_identical(self, img1, img2, threshold=5):
-    # Increase threshold for more tolerance (0-64)
+debug_screenshots=True
 ```
 
-Or change the consecutive page count:
-```python
-if consecutive_identical >= 3:  # Change 3 to a higher number
-```
+Do not publish debug screenshots if they contain copyrighted pages.
 
-### Too Slow / Too Fast
+### The scanner does not stop at the end
 
-Adjust the delay in the `scan_pages()` method:
+The scanner stops after three visually identical pages. If needed, tune the image hash threshold in `images_are_identical()`.
 
-```python
-delay = random.uniform(5, 8)  # Faster (5-8 seconds)
-delay = random.uniform(15, 20)  # Slower (15-20 seconds)
-```
+### It goes too fast or too slow
 
-## FAQ
-
-### How does it know which browser tab to use?
-
-When you run the scanner, it will:
-1. Connect to Chrome via the remote debugging port (9222)
-2. List all open tabs with their titles and URLs
-3. Let you select which tab to scan (or default to the first one)
-
-### Can I use my computer while it's running?
-
-Yes! Once connected, you can:
-- Minimize the browser window
-- Switch to other applications
-- The tab being scanned can be in the background
-- Screenshots work via Chrome DevTools Protocol, so the page doesn't need to be visible
-
-### What if the browser window is hidden?
-
-No problem! The scanner communicates directly with Chrome's rendering engine through CDP. The browser renders pages in memory even when not visible on screen.
-
-### Can I scan multiple documents in one session?
-
-Currently, the scanner is designed for one document at a time. You'd need to:
-1. Stop the scanner (Ctrl+C)
-2. Navigate to the new document's first page
-3. Run the scanner again with a different output file
-
-## Notes
-
-- The first run will be slower as manga-ocr downloads its model (~400MB)
-- Keep the browser instance running (minimized is fine, but don't close it)
-- The script uses perceptual hashing to detect duplicate pages
-- Debug screenshots are saved by default to help verify OCR accuracy
-- If you have many tabs open, close unnecessary ones before running to make tab selection easier
+Change the randomized delay in `scan_pages()`.
 
 ## License
 
-MIT
+Apache-2.0. See `LICENSE`.

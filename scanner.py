@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Honto Scanner - Automated Japanese text scanner
+Personal Ebook OCR Exporter
 Connects to an existing browser session to scan pages of Japanese text.
 """
 
@@ -23,13 +23,14 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-class HontoScanner:
-    def __init__(self, output_file="scanned_text.txt", debug_screenshots=False):
-        self.output_file = output_file
+class EbookOcrScanner:
+    def __init__(self, output_file="output/scanned_text.txt", debug_screenshots=False):
+        self.output_file = Path(output_file)
         self.debug_screenshots = debug_screenshots
-        self.debug_dir = Path("debug_screenshots")
+        self.debug_dir = self.output_file.parent / "debug_screenshots"
         self.page_count = 0
         self.mocr = None
+        self.output_file.parent.mkdir(parents=True, exist_ok=True)
 
         if self.debug_screenshots:
             self.debug_dir.mkdir(exist_ok=True)
@@ -532,7 +533,7 @@ class HontoScanner:
 async def main():
     print("""
 ╔══════════════════════════════════════════════════════════╗
-║              Honto Scanner - Japanese OCR                ║
+║          Personal Ebook OCR Exporter - Japanese OCR      ║
 ╚══════════════════════════════════════════════════════════╝
 
 Instructions:
@@ -545,14 +546,25 @@ Instructions:
 
 Note: Once connected, you can minimize the browser window!
       Screenshots work even when the window is hidden.
+
+Responsible use:
+- Scan only content you are authorized to access.
+- Do not use this tool to bypass authentication, DRM, paywalls, or access controls.
+- Do not redistribute copyrighted OCR output or screenshots.
 """)
 
     input("Press Enter to start...")
 
-    output_file = "scanned_text.txt"
+    confirmation = input("Type I AGREE to confirm responsible personal use: ").strip()
+    if confirmation != "I AGREE":
+        print("Confirmation not provided. Exiting.")
+        return
+
+    output_file = Path("output/scanned_text.txt")
+    output_file.parent.mkdir(parents=True, exist_ok=True)
 
     # Check if output file exists and ask user what to do
-    if os.path.exists(output_file):
+    if output_file.exists():
         print(f"\n⚠️  Found existing output file: {output_file}")
         choice = input("Continue appending to existing file or start fresh? [c/f] (default: fresh): ").strip().lower()
 
@@ -560,20 +572,20 @@ Note: Once connected, you can minimize the browser window!
             print(f"✓ Will continue appending to {output_file}")
         else:
             # Delete existing file to start fresh
-            os.remove(output_file)
+            output_file.unlink()
             print(f"✓ Deleted {output_file} - starting fresh")
 
             # Also ask about debug screenshots
-            if os.path.exists("debug_screenshots"):
+            if os.path.exists("output/debug_screenshots"):
                 clean_debug = input("Delete old debug screenshots too? [y/n] (default: yes): ").strip().lower()
                 if clean_debug != 'n':
                     import shutil
-                    shutil.rmtree("debug_screenshots")
+                    shutil.rmtree("output/debug_screenshots")
                     print("✓ Deleted old debug screenshots")
 
-    scanner = HontoScanner(
+    scanner = EbookOcrScanner(
         output_file=output_file,
-        debug_screenshots=True  # Set to False to disable debug screenshots
+        debug_screenshots=False  # Set to True temporarily for local debugging only
     )
 
     try:

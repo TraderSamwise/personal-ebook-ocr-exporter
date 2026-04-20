@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# Honto Scanner Setup Script
+# Personal Ebook OCR Exporter setup script
 # This script sets up the Python environment and installs all dependencies
 
 set -e  # Exit on error
 
 echo "╔══════════════════════════════════════════════════════════╗"
-echo "║          Honto Scanner - Setup Script                   ║"
+echo "║          Personal Ebook OCR Exporter - Setup            ║"
 echo "╚══════════════════════════════════════════════════════════╝"
 echo ""
 
