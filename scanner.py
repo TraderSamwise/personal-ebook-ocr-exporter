@@ -10,6 +10,7 @@ import random
 import re
 import os
 import base64
+import shutil
 import requests
 from pathlib import Path
 from io import BytesIO
@@ -22,18 +23,47 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+REPO_ROOT = Path(__file__).resolve().parent
+AGENTS_TEMPLATE = REPO_ROOT / "AGENTS.template.md"
+
+
+def slugify_book_name(name):
+    """Strip filesystem-unsafe characters; preserve Japanese."""
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned or "untitled"
+
 
 class EbookOcrScanner:
-    def __init__(self, output_file="output/scanned_text.txt", debug_screenshots=False):
-        self.output_file = Path(output_file)
-        self.debug_screenshots = debug_screenshots
-        self.debug_dir = self.output_file.parent / "debug_screenshots"
+    def __init__(self):
         self.page_count = 0
-        self.mocr = None
-        self.output_file.parent.mkdir(parents=True, exist_ok=True)
+        self.book_dir = None
+        self.pages_dir = None
+        self.output_file = None
 
-        if self.debug_screenshots:
-            self.debug_dir.mkdir(exist_ok=True)
+    def setup_output(self, book_slug):
+        """Create the per-book output directory and prepare paths.
+
+        Detects existing screenshots so a resumed scan continues page numbering.
+        """
+        self.book_dir = REPO_ROOT / "output" / book_slug
+        self.pages_dir = self.book_dir / "pages"
+        self.output_file = self.book_dir / "scanned_text.txt"
+
+        self.book_dir.mkdir(parents=True, exist_ok=True)
+        self.pages_dir.mkdir(exist_ok=True)
+
+        agents_md = self.book_dir / "AGENTS.md"
+        if not agents_md.exists() and AGENTS_TEMPLATE.exists():
+            shutil.copy2(AGENTS_TEMPLATE, agents_md)
+
+        existing = sorted(self.pages_dir.glob("page_*.png"))
+        if existing:
+            last_num = int(existing[-1].stem.split("_")[-1])
+            self.page_count = last_num
+            print(f"  ↻ Resuming from page {last_num + 1} ({last_num} screenshots already on disk)")
+        else:
+            self.page_count = 0
 
     async def connect_to_browser(self, cdp_url="http://localhost:9222"):
         """Connect to existing browser via Chrome DevTools Protocol."""
@@ -426,10 +456,12 @@ class EbookOcrScanner:
         # Should never reach here, but just in case
         raise Exception("OCR failed after all retries")
 
-    async def save_text(self, text):
-        """Append text to the output file."""
+    async def save_text(self, text, page_number):
+        """Append a page marker followed by the page's OCR text to the output file."""
         if text:
-            with open(self.output_file, 'a', encoding='utf-8') as f:
+            marker = f"\n\n=== PAGE {page_number:04d} ===\n\n"
+            with open(self.output_file, "a", encoding="utf-8") as f:
+                f.write(marker)
                 f.write(text)
 
     async def navigate_left(self):
@@ -459,12 +491,6 @@ class EbookOcrScanner:
             # Take screenshot
             print("Capturing screenshot...")
             current_image = await self.take_screenshot()
-
-            # Save debug screenshot if enabled
-            if self.debug_screenshots:
-                debug_path = self.debug_dir / f"page_{self.page_count:04d}.png"
-                current_image.save(debug_path)
-                print(f"Debug screenshot saved: {debug_path}")
 
             # Check if this page is identical to the previous one
             is_duplicate = False
@@ -498,9 +524,14 @@ class EbookOcrScanner:
                     break
 
                 if text:
+                    # Save screenshot + text together so resume detection (which counts
+                    # screenshots on disk) stays in sync with scanned_text.txt.
+                    screenshot_path = self.pages_dir / f"page_{self.page_count:04d}.png"
+                    current_image.save(screenshot_path)
+
                     text_preview = text.replace('\n', ' ')[:80]
                     print(f"  ✓ Extracted: {text_preview}..." if len(text) > 80 else f"  ✓ Extracted: {text_preview}")
-                    await self.save_text(text)
+                    await self.save_text(text, self.page_count)
                     unique_pages_scanned += 1
                     print(f"  → Saved to {self.output_file}")
                 else:
@@ -560,36 +591,35 @@ Responsible use:
         print("Confirmation not provided. Exiting.")
         return
 
-    output_file = Path("output/scanned_text.txt")
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-
-    # Check if output file exists and ask user what to do
-    if output_file.exists():
-        print(f"\n⚠️  Found existing output file: {output_file}")
-        choice = input("Continue appending to existing file or start fresh? [c/f] (default: fresh): ").strip().lower()
-
-        if choice == 'c':
-            print(f"✓ Will continue appending to {output_file}")
-        else:
-            # Delete existing file to start fresh
-            output_file.unlink()
-            print(f"✓ Deleted {output_file} - starting fresh")
-
-            # Also ask about debug screenshots
-            if os.path.exists("output/debug_screenshots"):
-                clean_debug = input("Delete old debug screenshots too? [y/n] (default: yes): ").strip().lower()
-                if clean_debug != 'n':
-                    import shutil
-                    shutil.rmtree("output/debug_screenshots")
-                    print("✓ Deleted old debug screenshots")
-
-    scanner = EbookOcrScanner(
-        output_file=output_file,
-        debug_screenshots=False  # Set to True temporarily for local debugging only
-    )
+    scanner = EbookOcrScanner()
 
     try:
         await scanner.connect_to_browser()
+
+        # Prompt for book slug, defaulting to the active tab title.
+        try:
+            tab_title = await scanner.page.title()
+        except Exception:
+            tab_title = ""
+        default_slug = slugify_book_name(tab_title)
+        prompt = (
+            f"\nBook name (used as output dir name) [{default_slug}]: "
+            if default_slug != "untitled"
+            else "\nBook name (used as output dir name): "
+        )
+        chosen = input(prompt).strip()
+        book_slug = slugify_book_name(chosen) if chosen else default_slug
+        print(f"✓ Using book slug: {book_slug}")
+
+        book_dir = REPO_ROOT / "output" / book_slug
+        if book_dir.exists() and any(book_dir.iterdir()):
+            print(f"\n⚠️  Found existing output: {book_dir}")
+            choice = input("Resume scan or start over (deletes the directory)? [r/o] (default: resume): ").strip().lower()
+            if choice == "o":
+                shutil.rmtree(book_dir)
+                print(f"✓ Deleted {book_dir} — starting fresh")
+
+        scanner.setup_output(book_slug)
         await scanner.scan_pages()
     except KeyboardInterrupt:
         print("\n\nScan interrupted by user.")
@@ -600,7 +630,10 @@ Responsible use:
         traceback.print_exc()
     finally:
         await scanner.cleanup()
-        print(f"\nOutput saved to: {scanner.output_file}")
+        if scanner.output_file:
+            print(f"\nOutput saved to: {scanner.output_file}")
+            print(f"Screenshots:    {scanner.pages_dir}/")
+            print(f"Cleanup guide:  {scanner.book_dir}/AGENTS.md")
 
 
 if __name__ == "__main__":

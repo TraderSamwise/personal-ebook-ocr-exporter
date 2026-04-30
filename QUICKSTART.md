@@ -31,11 +31,16 @@ The scanner will ask you to select a browser tab and confirm responsible use bef
 
 ## Output
 
-Generated OCR text is saved to:
+Each book gets its own directory:
 
 ```text
-output/scanned_text.txt
+output/<book>/
+  pages/page_NNNN.png    # original screenshots
+  scanned_text.txt       # raw OCR with page markers
+  AGENTS.md              # cleanup-pass instructions for an LLM
 ```
+
+`cd output/<book> && claude` to run the LLM cleanup pass and produce `cleaned.txt`.
 
 Do not commit generated OCR text or screenshots.
 

@@ -27,10 +27,10 @@ The tool does not decrypt Honto files, remove DRM, or bypass Honto authenticatio
 - Captures page screenshots locally.
 - Runs Japanese OCR through Google Cloud Vision.
 - Preserves vertical Japanese reading order by sorting OCR blocks right-to-left.
-- Saves recognized text to `output/scanned_text.txt`.
+- Saves each book to its own directory under `output/<book>/` containing the OCR text, per-page screenshots, and an `AGENTS.md` cleanup guide.
 - Uses randomized delays between page turns.
 - Detects duplicate pages to stop at the end of a book.
-- Can optionally save debug screenshots under `output/debug_screenshots/`.
+- Resumes interrupted scans by detecting existing screenshots in the book directory.
 
 ## Prerequisites
 
@@ -94,25 +94,31 @@ The scanner will:
 
 ## Output
 
-Generated files are ignored by git:
+Each scan creates a per-book directory:
 
-- `output/scanned_text.txt`
-- `output/debug_screenshots/`
+```
+output/<book>/
+  pages/page_0001.png ... page_NNNN.png   # original screenshots
+  scanned_text.txt                        # raw OCR with === PAGE NNNN === markers
+  AGENTS.md                               # cleanup-pass instructions for an LLM
+```
 
-Do not commit generated OCR text or screenshots.
+The whole `output/` tree is ignored by git. Do not commit generated OCR text or screenshots.
+
+### Post-processing (manual, with Claude Code)
+
+The raw OCR is close but has artifacts: dangling furigana columns, stray page numbers, paragraphs split at page boundaries. To produce a reader-ready file, `cd` into the book directory and run Claude Code there:
+
+```bash
+cd output/<book>
+claude
+```
+
+Claude will pick up the `AGENTS.md` in that directory, which describes how to merge dangling furigana into Aozora ruby markup (`漢字《ふりがな》`), drop chrome, and reflow paragraphs into `cleaned.txt`. The [jiten](https://github.com/sambecker/jiten) reader auto-detects Aozora markup, so `cleaned.txt` can be imported directly.
 
 ## Configuration
 
-The default scanner instance is created at the bottom of `scanner.py`:
-
-```python
-scanner = EbookOcrScanner(
-    output_file="output/scanned_text.txt",
-    debug_screenshots=False,
-)
-```
-
-You can also adjust the page-turn delay inside `scan_pages()`:
+You can adjust the page-turn delay inside `scan_pages()`:
 
 ```python
 delay = random.uniform(10, 15)
@@ -126,13 +132,7 @@ Start Chrome or Edge with `--remote-debugging-port=9222` before running the scan
 
 ### OCR accuracy is poor
 
-Enable debug screenshots temporarily and inspect the captures:
-
-```python
-debug_screenshots=True
-```
-
-Do not publish debug screenshots if they contain copyrighted pages.
+The scanner always saves screenshots to `output/<book>/pages/` — inspect those to compare against the OCR text in `scanned_text.txt`. The post-processing pass described above is designed to fix common OCR issues (dangling furigana, paragraph reflow). Do not publish screenshots if they contain copyrighted pages.
 
 ### The scanner does not stop at the end
 
