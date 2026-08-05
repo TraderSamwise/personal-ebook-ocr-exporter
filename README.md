@@ -55,6 +55,8 @@ Edit `.env` and set:
 GOOGLE_VISION_API_KEY=your_api_key_here
 ```
 
+Never commit `.env`; it is ignored by git.
+
 ## Start A Browser Session
 
 Use the helper script:
@@ -145,3 +147,5 @@ Change the randomized delay in `scan_pages()`.
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+Third-party dependency notices are listed in `THIRD_PARTY_NOTICES.md`.
