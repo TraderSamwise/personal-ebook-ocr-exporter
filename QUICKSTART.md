@@ -12,6 +12,8 @@ cp .env.example .env
 
 Set `GOOGLE_VISION_API_KEY` in `.env`.
 
+Do not commit `.env`; it contains a private Google Cloud API key.
+
 ## 2. Start Chrome
 
 ```bash
